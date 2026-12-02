@@ -6,18 +6,20 @@ type Subscription struct {
 	F      func(eventType string, payload any)
 }
 
+// Trigger calls the subscriptions of userid one after another, in the order Trigger is called.
+// The lock is released first, so a subscription may unsubscribe itself.
 func (this *Controller) Trigger(userid string, eventType string, payload any) {
 	this.subMux.Lock()
-	defer this.subMux.Unlock()
+	matching := []func(eventType string, payload any){}
 	for _, sub := range this.subscriptions {
 		if sub.UserId == userid {
-			this.trigger(sub.F, eventType, payload)
+			matching = append(matching, sub.F)
 		}
 	}
-}
-
-func (this *Controller) trigger(f func(eventType string, payload any), eventType string, payload any) {
-	go f(eventType, payload)
+	this.subMux.Unlock()
+	for _, f := range matching {
+		f(eventType, payload)
+	}
 }
 
 func (this *Controller) Unsubscribe(subId string) {
@@ -32,6 +34,8 @@ func (this *Controller) Unsubscribe(subId string) {
 	this.subscriptions = newList
 }
 
+// Subscribe registers f for the events of userId. Trigger calls f synchronously from the request
+// that caused the event, so f must return promptly.
 func (this *Controller) Subscribe(subId string, userId string, f func(eventType string, payload any)) {
 	this.subMux.Lock()
 	defer this.subMux.Unlock()

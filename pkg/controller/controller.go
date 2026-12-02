@@ -2,7 +2,6 @@ package controller
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -16,7 +15,6 @@ import (
 	"github.com/SENERGY-Platform/device-waiting-room/pkg/persistence"
 	"github.com/SENERGY-Platform/device-waiting-room/pkg/persistence/options"
 	"github.com/SENERGY-Platform/models/go/models"
-	"github.com/gorilla/websocket"
 )
 
 type Controller struct {
@@ -234,27 +232,4 @@ func (this *Controller) ShowMultipleDevices(token auth.Token, ids []string) (err
 		}
 	}
 	return nil, http.StatusOK
-}
-
-func (this *Controller) startPing(ctx context.Context, conn *websocket.Conn, info *wsConnInfo) (err error) {
-	pingPeriod, err := time.ParseDuration(this.config.WsPingPeriod)
-	if err != nil {
-		return err
-	}
-	go func() {
-		ticker := time.NewTicker(pingPeriod)
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				err := conn.WriteMessage(websocket.PingMessage, nil)
-				if err != nil {
-					this.logWsError(info, "error while sending ws ping", err)
-					return
-				}
-			}
-		}
-	}()
-	return nil
 }

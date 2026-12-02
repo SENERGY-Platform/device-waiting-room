@@ -18,6 +18,7 @@ package controller
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
@@ -31,6 +32,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -179,7 +181,9 @@ func TestHandleWsLogsConnectionDroppedByClientAtInfoWithConnectionContext(t *tes
 	}
 }
 
-func TestHandleWsLogsUserIdButNotTokenAfterAuthentication(t *testing.T) {
+// newTestToken returns a token for userId, valid for an hour, and the base64 public key that verifies it.
+func newTestToken(t *testing.T, userId string) (token string, pubRsaKey string) {
+	t.Helper()
 	privateKey, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)
@@ -188,28 +192,54 @@ func TestHandleWsLogsUserIdButNotTokenAfterAuthentication(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	token, err := jwt.NewWithClaims(jwt.SigningMethodRS256, jwt.MapClaims{
-		"sub": "test-user-id",
+	token, err = jwt.NewWithClaims(jwt.SigningMethodRS256, jwt.MapClaims{
+		"sub": userId,
 		"exp": time.Now().Add(time.Hour).Unix(),
 	}).SignedString(privateKey)
 	if err != nil {
 		t.Fatal(err)
 	}
+	return token, base64.StdEncoding.EncodeToString(pubKeyBytes)
+}
 
-	ctrl, logs := newWsTestController(t, base64.StdEncoding.EncodeToString(pubKeyBytes))
-	url, done := startWsServer(t, ctrl)
-	conn := dialWs(t, url)
-
-	if err = conn.WriteJSON(model.EventMessage{Type: model.WsAuthType, Payload: "Bearer " + token}); err != nil {
+func authenticate(t *testing.T, conn *websocket.Conn, token string) {
+	t.Helper()
+	if err := conn.WriteJSON(model.EventMessage{Type: model.WsAuthType, Payload: "Bearer " + token}); err != nil {
 		t.Fatal(err)
 	}
 	response := model.EventMessage{}
-	if err = conn.ReadJSON(&response); err != nil {
+	if err := conn.ReadJSON(&response); err != nil {
 		t.Fatal(err)
 	}
 	if response.Type != model.WsAuthOkType {
 		t.Fatalf("auth response = %v, want %s", response, model.WsAuthOkType)
 	}
+}
+
+// readMessages reads count messages from conn, failing the test if the connection ends or stalls first.
+func readMessages(t *testing.T, conn *websocket.Conn, count int) []model.EventMessage {
+	t.Helper()
+	if err := conn.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	result := []model.EventMessage{}
+	for len(result) < count {
+		msg := model.EventMessage{}
+		if err := conn.ReadJSON(&msg); err != nil {
+			t.Fatalf("read message %d of %d: %v", len(result)+1, count, err)
+		}
+		result = append(result, msg)
+	}
+	return result
+}
+
+func TestHandleWsLogsUserIdButNotTokenAfterAuthentication(t *testing.T) {
+	token, pubRsaKey := newTestToken(t, "test-user-id")
+	ctrl, logs := newWsTestController(t, pubRsaKey)
+	url, done := startWsServer(t, ctrl)
+	conn := dialWs(t, url)
+
+	authenticate(t, conn, token)
 
 	dropConnection(t, conn)
 	waitForHandler(t, done)
@@ -223,6 +253,55 @@ func TestHandleWsLogsUserIdButNotTokenAfterAuthentication(t *testing.T) {
 	signature := token[strings.LastIndex(token, ".")+1:]
 	if strings.Contains(logs.String(), signature) {
 		t.Error("log output contains the auth token")
+	}
+}
+
+// Run with -race: before every write went through one goroutine, concurrent events raced on the
+// connection and could panic with "concurrent write to websocket connection".
+func TestHandleWsDeliversEventsTriggeredConcurrently(t *testing.T) {
+	const senders, eventsPerSender = 20, 25
+	token, pubRsaKey := newTestToken(t, "test-user-id")
+	ctrl, logs := newWsTestController(t, pubRsaKey)
+	url, _ := startWsServer(t, ctrl)
+	conn := dialWs(t, url)
+	authenticate(t, conn, token)
+
+	wg := sync.WaitGroup{}
+	for range senders {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range eventsPerSender {
+				ctrl.Trigger("test-user-id", model.EventUpdateUseType, strconv.Itoa(i))
+			}
+		}()
+	}
+	messages := readMessages(t, conn, senders*eventsPerSender)
+	wg.Wait()
+
+	for _, msg := range messages {
+		if msg.Type != model.WsUpdateUseType {
+			t.Fatalf("unexpected message %v", msg)
+		}
+	}
+	assertNoErrorLogs(t, logEntries(t, logs))
+}
+
+func TestHandleWsDeliversEventsInTheOrderTheyWereTriggered(t *testing.T) {
+	const count = 200
+	token, pubRsaKey := newTestToken(t, "test-user-id")
+	ctrl, _ := newWsTestController(t, pubRsaKey)
+	url, _ := startWsServer(t, ctrl)
+	conn := dialWs(t, url)
+	authenticate(t, conn, token)
+
+	for i := range count {
+		ctrl.Trigger("test-user-id", model.EventUpdateUseType, strconv.Itoa(i))
+	}
+	for i, msg := range readMessages(t, conn, count) {
+		if msg.Payload != strconv.Itoa(i) {
+			t.Fatalf("message %d has payload %v, want %d", i, msg.Payload, i)
+		}
 	}
 }
 
@@ -268,5 +347,74 @@ func TestIsConnectionGone(t *testing.T) {
 				t.Errorf("isConnectionGone(%v) = %v, want %v", test.err, got, test.want)
 			}
 		})
+	}
+}
+
+// newQueueOnlySession returns a session without a writer, whose queue holds a single message.
+func newQueueOnlySession(t *testing.T) *wsSession {
+	t.Helper()
+	ctrl, _ := newWsTestController(t, "")
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	return &wsSession{
+		ctrl:   ctrl,
+		info:   &wsConnInfo{remoteAddr: "198.51.100.1:1234", start: time.Now()},
+		ctx:    ctx,
+		cancel: cancel,
+		out:    make(chan model.EventMessage, 1),
+	}
+}
+
+func TestSendWaitsForRoomInsteadOfDroppingTheMessage(t *testing.T) {
+	session := newQueueOnlySession(t)
+	session.send(model.EventMessage{Type: model.WsUpdateUseType, Payload: "1"})
+	sent := make(chan struct{})
+	go func() {
+		session.send(model.EventMessage{Type: model.WsUpdateUseType, Payload: "2"})
+		close(sent)
+	}()
+
+	for _, want := range []string{"1", "2"} {
+		select {
+		case msg := <-session.out:
+			if msg.Payload != want {
+				t.Fatalf("payload = %v, want %v", msg.Payload, want)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("message %v never reached the queue", want)
+		}
+	}
+	<-sent
+	if session.ctx.Err() != nil {
+		t.Error("a full queue ended the session")
+	}
+}
+
+func TestSendReturnsWhenTheSessionEndsWhileWaitingForRoom(t *testing.T) {
+	session := newQueueOnlySession(t)
+	session.send(model.EventMessage{Type: model.WsUpdateUseType})
+	sent := make(chan struct{})
+	go func() {
+		session.send(model.EventMessage{Type: model.WsUpdateUseType})
+		close(sent)
+	}()
+
+	session.cancel()
+	select {
+	case <-sent:
+	case <-time.After(5 * time.Second):
+		t.Fatal("send still blocked after the session ended")
+	}
+}
+
+func TestLogWsErrorLogsWriteTimeoutAtWarn(t *testing.T) {
+	ctrl, logs := newWsTestController(t, "")
+	info := &wsConnInfo{remoteAddr: "198.51.100.1:1234", start: time.Now()}
+
+	ctrl.logWsError(info, "unable to send ws message", &net.OpError{Op: "write", Net: "tcp", Err: os.ErrDeadlineExceeded})
+
+	entry := findLogEntry(t, logEntries(t, logs), "unable to send ws message")
+	if entry["level"] != slog.LevelWarn.String() {
+		t.Errorf("level = %v, want WARN", entry["level"])
 	}
 }
