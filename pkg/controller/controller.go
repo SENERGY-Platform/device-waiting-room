@@ -236,7 +236,7 @@ func (this *Controller) ShowMultipleDevices(token auth.Token, ids []string) (err
 	return nil, http.StatusOK
 }
 
-func (this *Controller) startPing(ctx context.Context, conn *websocket.Conn) (err error) {
+func (this *Controller) startPing(ctx context.Context, conn *websocket.Conn, info *wsConnInfo) (err error) {
 	pingPeriod, err := time.ParseDuration(this.config.WsPingPeriod)
 	if err != nil {
 		return err
@@ -250,7 +250,7 @@ func (this *Controller) startPing(ctx context.Context, conn *websocket.Conn) (er
 			case <-ticker.C:
 				err := conn.WriteMessage(websocket.PingMessage, nil)
 				if err != nil {
-					this.config.GetLogger().Error("error while sending ws ping", "error", err)
+					this.logWsError(info, "error while sending ws ping", err)
 					return
 				}
 			}

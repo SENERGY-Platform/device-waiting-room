@@ -153,3 +153,8 @@ func (this *Config) GetLogger() *slog.Logger {
 	}
 	return this.logger
 }
+
+// SetLogger replaces the logger GetLogger would create, so tests can inspect log records.
+func (this *Config) SetLogger(logger *slog.Logger) {
+	this.logger = logger
+}
