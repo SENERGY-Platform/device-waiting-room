@@ -37,7 +37,7 @@ func testHiddenDevices(t *testing.T, dbImpl string) {
 		t.Fatal("ERROR: unable to load config", err)
 	}
 
-	config.DeviceManagerUrl = mocks.DeviceManager(ctx, wg, func(path string, body []byte, err error) (resp []byte, code int) {
+	config.DeviceRepositoryUrl = mocks.DeviceRepository(ctx, wg, func(path string, body []byte, err error) (resp []byte, code int) {
 		return nil, 200
 	})
 
@@ -199,7 +199,7 @@ func testHideDevices(t *testing.T, dbImpl string) {
 		t.Fatal("ERROR: unable to load config", err)
 	}
 
-	config.DeviceManagerUrl = mocks.DeviceManager(ctx, wg, func(path string, body []byte, err error) (resp []byte, code int) {
+	config.DeviceRepositoryUrl = mocks.DeviceRepository(ctx, wg, func(path string, body []byte, err error) (resp []byte, code int) {
 		return nil, 200
 	})
 

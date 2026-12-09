@@ -27,7 +27,7 @@ type Config struct {
 	PostgresConnStr string `json:"postgres_conn_str" config:"secret"`
 
 	Debug                      bool   `json:"debug"`
-	DeviceManagerUrl           string `json:"device_manager_url"`
+	DeviceRepositoryUrl        string `json:"device_repository_url"`
 	DeleteAfterUseWaitDuration string `json:"delete_after_use_wait_duration"`
 	JwtPubRsaKey               string `json:"jwt_pub_rsa_key"` //without -----BEGIN PUBLIC KEY-----
 	WsPingPeriod               string `json:"ws_ping_period"`

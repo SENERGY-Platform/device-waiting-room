@@ -10,7 +10,7 @@
     "postgres_conn_str": "",
 
     "debug": false,
-    "device_manager_url": "http://device-manager:8080",
+    "device_repository_url": "http://device-repository:8080",
     "delete_after_use_wait_duration": "10s",
     "jwt_pub_rsa_key": "",
     "ws_ping_period": "10s",

@@ -24,7 +24,7 @@ import (
 	"sync"
 )
 
-func DeviceManager(ctx context.Context, wg *sync.WaitGroup, onCall func(path string, body []byte, err error) (resp []byte, code int)) (url string) {
+func DeviceRepository(ctx context.Context, wg *sync.WaitGroup, onCall func(path string, body []byte, err error) (resp []byte, code int)) (url string) {
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		body, err := io.ReadAll(request.Body)
 		resp, code := onCall(request.URL.Path, body, err)

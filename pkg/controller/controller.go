@@ -84,7 +84,7 @@ func (this *Controller) UseDevice(token auth.Token, localId string) (err error, 
 	if device.UserId != token.GetUserId() {
 		return errors.New("access denied"), http.StatusForbidden
 	}
-	err, errCode = this.CreateInDeviceManager(token.Token, device.Device)
+	err, errCode = this.CreateInDeviceRepository(token.Token, device.Device)
 	if err != nil {
 		return err, errCode
 	}
@@ -151,14 +151,14 @@ func (this *Controller) DeleteMultipleDevices(token auth.Token, ids []string) (e
 	return nil, http.StatusOK
 }
 
-func (this *Controller) CreateInDeviceManager(token string, device models.Device) (err error, errCode int) {
+func (this *Controller) CreateInDeviceRepository(token string, device models.Device) (err error, errCode int) {
 	b := new(bytes.Buffer)
 	err = json.NewEncoder(b).Encode(device)
 	if err != nil {
 		debug.PrintStack()
 		return err, http.StatusInternalServerError
 	}
-	req, err := http.NewRequest("POST", this.config.DeviceManagerUrl+"/devices", b)
+	req, err := http.NewRequest("POST", this.config.DeviceRepositoryUrl+"/devices", b)
 	if err != nil {
 		debug.PrintStack()
 		return err, http.StatusInternalServerError
